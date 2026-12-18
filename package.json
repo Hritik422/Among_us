@@ -1,0 +1,13 @@
+{
+  "name": "among-us-lan",
+  "version": "1.0.0",
+  "description": "Complete LAN multiplayer Among Us game with 2 maps (The Skeld & Polus Outpost)",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "validate": "node tests/validate.js"
+  },
+  "keywords": ["among-us", "multiplayer", "lan", "game", "websocket"],
+  "license": "MIT"
+}

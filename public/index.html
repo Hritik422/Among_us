@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Among Us — LAN Multiplayer</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- HOME SCREEN -->
+  <div id="home-screen" class="screen-overlay">
+    <div class="home-card">
+      <div class="logo-wrap">
+        <div class="logo-badge">LAN MULTIPLAYER • 2 MAPS</div>
+        <h1 class="game-title">AMONG US</h1>
+        <p class="subtitle">Play with friends on your Wi-Fi / Local Network — The Skeld &amp; Polus Outpost</p>
+      </div>
+
+      <div class="home-grid">
+        <div class="panel">
+          <label class="field-label">Your Name</label>
+          <input id="home-name" type="text" maxlength="14" placeholder="Enter Crewmate Name" value="Player" />
+
+          <div class="btn-row">
+            <button id="btn-create-room" class="btn primary big">Create Room</button>
+          </div>
+
+          <div class="divider"><span>OR JOIN BY CODE</span></div>
+
+          <div class="join-row">
+            <input id="join-code-input" type="text" maxlength="4" placeholder="CODE" />
+            <button id="btn-join-room" class="btn accent">Join</button>
+          </div>
+
+          <div id="home-error" class="error-msg hidden"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Active Network Rooms</h3>
+            <button id="btn-refresh-rooms" class="btn small">Refresh</button>
+          </div>
+          <div id="rooms-list" class="rooms-list">
+            <div class="muted">No active rooms yet. Create one!</div>
+          </div>
+
+          <div class="lan-box">
+            <div class="lan-title">Invite Friends on Your Wi-Fi</div>
+            <div id="lan-urls" class="lan-urls">Detecting network address...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOBBY HUD -->
+  <div id="lobby-hud" class="hidden">
+    <div class="lobby-topbar">
+      <div class="lobby-pill">ROOM <strong id="lobby-code">----</strong></div>
+      <div class="lobby-pill">MAP <strong id="lobby-map-name">The Skeld</strong></div>
+      <div class="lobby-pill">PLAYERS <strong id="lobby-player-count">1/12</strong></div>
+      <button id="btn-copy-lan" class="btn small accent">Copy LAN Link</button>
+      <button id="btn-leave-room" class="btn small danger">Leave</button>
+    </div>
+
+    <div class="lobby-actions">
+      <button id="btn-customize" class="btn">Customize</button>
+      <button id="btn-settings" class="btn">Settings</button>
+      <div id="host-controls" class="host-controls hidden">
+        <button id="btn-add-bot" class="btn">+ Add Bot</button>
+        <button id="btn-remove-bot" class="btn">- Bot</button>
+        <button id="btn-start-game" class="btn primary big">START GAME</button>
+      </div>
+    </div>
+
+    <div class="lobby-chat-box">
+      <div id="lobby-chat-log" class="chat-log"></div>
+      <form id="lobby-chat-form" class="chat-form">
+        <input id="lobby-chat-input" type="text" maxlength="160" placeholder="Lobby chat..." />
+        <button type="submit" class="btn small">Send</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- IN-GAME HUD -->
+  <div id="game-hud" class="hidden">
+    <div class="hud-top-left">
+      <div class="task-bar-wrap">
+        <div class="task-bar-label">TOTAL TASKS COMPLETED</div>
+        <div class="task-bar-track"><div id="total-task-fill" class="task-bar-fill"></div></div>
+      </div>
+
+      <div class="task-panel">
+        <div class="task-panel-head" id="task-panel-toggle">
+          <span id="task-panel-title">Tasks</span>
+          <span>▾</span>
+        </div>
+        <ul id="task-list" class="task-list"></ul>
+      </div>
+
+      <div id="sabotage-banner" class="sabotage-banner hidden"></div>
+    </div>
+
+    <div class="hud-top-right">
+      <div id="room-indicator" class="room-pill">Cafeteria</div>
+      <button id="btn-minimap" class="hud-icon-btn" title="Map (M / Tab)">🗺️</button>
+      <button id="btn-mute" class="hud-icon-btn" title="Toggle Sound">🔊</button>
+    </div>
+
+    <div id="ghost-banner" class="ghost-banner hidden">YOU ARE A GHOST — Walk through walls and finish your tasks!</div>
+
+    <!-- Mobile Touch Joystick -->
+    <div id="touch-joystick" class="touch-joystick">
+      <div id="joystick-knob" class="joystick-knob"></div>
+    </div>
+
+    <!-- Action Buttons -->
+    <div class="action-buttons">
+      <button id="act-sabotage" class="circle-btn sab hidden">
+        <span>SABOTAGE</span>
+        <small id="cd-sabotage"></small>
+      </button>
+      <button id="act-vent" class="circle-btn vent hidden">
+        <span>VENT</span>
+      </button>
+      <button id="act-kill" class="circle-btn kill hidden">
+        <span>KILL</span>
+        <small id="cd-kill"></small>
+      </button>
+      <button id="act-report" class="circle-btn report" disabled>
+        <span>REPORT</span>
+      </button>
+      <button id="act-use" class="circle-btn use" disabled>
+        <span id="act-use-label">USE</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- CUSTOMIZE MODAL -->
+  <div id="customize-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Customize Crewmate</h2>
+        <button class="btn small" data-close="customize-modal">✕</button>
+      </div>
+      <div class="customize-body">
+        <div class="preview-wrap">
+          <canvas id="preview-bean-canvas" width="160" height="170"></canvas>
+          <input id="cust-name" type="text" maxlength="14" placeholder="Name" />
+        </div>
+        <div class="picker-col">
+          <h4>Color</h4>
+          <div id="color-grid" class="color-grid"></div>
+          <h4>Hat</h4>
+          <div id="hat-grid" class="hat-grid"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h2>Match Settings</h2>
+        <button class="btn small" data-close="settings-modal">✕</button>
+      </div>
+      <div id="settings-form" class="settings-grid"></div>
+    </div>
+  </div>
+
+  <!-- TASK / CAMERA / ADMIN / SABOTAGE OVERLAY -->
+  <div id="task-overlay" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="task-overlay-title">Task</h2>
+        <button id="btn-close-task" class="btn small">✕</button>
+      </div>
+      <div id="task-overlay-body"></div>
+    </div>
+  </div>
+
+  <!-- MAP / SABOTAGE MAP MODAL -->
+  <div id="map-modal" class="modal-backdrop hidden">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h2 id="map-modal-title">Ship Map</h2>
+        <button class="btn small" data-close="map-modal">✕</button>
+      </div>
+      <div class="map-modal-hint" id="map-modal-hint">Your live position and active task markers</div>
+      <canvas id="minimap-canvas" width="760" height="490"></canvas>
+    </div>
+  </div>
+
+  <!-- INTRO ROLE REVEAL -->
+  <div id="intro-overlay" class="cutscene-overlay hidden">
+    <div class="intro-content">
+      <div id="intro-role" class="intro-role">CREWMATE</div>
+      <div id="intro-sub" class="intro-sub">There is 1 Impostor among us.</div>
+      <div id="intro-beans" class="intro-beans"></div>
+    </div>
+  </div>
+
+  <!-- EMERGENCY MEETING & VOTING -->
+  <div id="meeting-overlay" class="modal-backdrop hidden">
+    <div class="meeting-card">
+      <div class="meeting-head">
+        <div>
+          <h2 id="meeting-title">EMERGENCY MEETING</h2>
+          <div id="meeting-sub" class="meeting-sub">Discuss!</div>
+        </div>
+        <div id="meeting-timer" class="meeting-timer">Discussion: 25s</div>
+      </div>
+
+      <div class="meeting-body">
+        <div class="vote-section">
+          <div id="vote-grid" class="vote-grid"></div>
+          <div class="skip-row">
+            <button id="btn-skip-vote" class="btn">Skip Vote</button>
+            <div id="skip-voters" class="voter-chips"></div>
+          </div>
+        </div>
+
+        <div class="meeting-chat-col">
+          <div class="chat-head">Meeting Chat</div>
+          <div id="meeting-chat-log" class="chat-log"></div>
+          <form id="meeting-chat-form" class="chat-form">
+            <input id="meeting-chat-input" type="text" maxlength="160" placeholder="Type message..." />
+            <button type="submit" class="btn small primary">Send</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- EJECTION CUTSCENE -->
+  <div id="ejection-overlay" class="cutscene-overlay hidden">
+    <div class="ejection-space">
+      <canvas id="ejection-canvas" width="600" height="240"></canvas>
+      <div id="ejection-text" class="ejection-text"></div>
+    </div>
+  </div>
+
+  <!-- VICTORY / DEFEAT OVERLAY -->
+  <div id="victory-overlay" class="cutscene-overlay hidden">
+    <div class="victory-card">
+      <h1 id="victory-title">VICTORY</h1>
+      <p id="victory-reason"></p>
+      <div id="victory-roster" class="victory-roster"></div>
+      <div class="victory-actions">
+        <button id="btn-play-again" class="btn primary big hidden">Play Again (Return to Lobby)</button>
+        <div id="wait-host-msg" class="muted">Waiting for host to return to lobby...</div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
