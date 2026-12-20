@@ -17,6 +17,13 @@ A complete, zero-dependency Node.js + HTML5 Canvas multiplayer **Among Us** game
    - The server terminal and Home Screen automatically display your local network URL (e.g. `http://192.168.1.x:3000`).
    - Friends on phones, tablets, or laptops on the same Wi-Fi simply open that URL in their browser and join your 4-letter Room Code (or click your room under **Active Network Rooms**).
 
+## Deploying on Vercel (Serverless Room Registry + P2P)
+
+Vercel hosts `public/` statically alongside Serverless Functions in `api/`:
+- `GET /api/network-info` and `/api/rooms` list and register active rooms (automatically using Upstash Redis / Vercel KV if `KV_REST_API_URL` + `KV_REST_API_TOKEN` or `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` are set, with an in-memory fallback otherwise).
+- For persistent global room listing across all Vercel edge regions, attach **Upstash Redis** (free tier) under **Storage** in your Vercel project settings.
+- The host's browser tab runs the room authority, and friends join via **Active Network Rooms**, the **4-letter Room Code**, or **Copy Invite Link** (`https://your-app.vercel.app/?room=ABCD`) over WebRTC DataChannels.
+
 ## 2 Complete Maps
 
 1. **The Skeld** (`skeld`) — Classic starship with 14 rooms (Cafeteria, MedBay, Upper/Lower Engines, Reactor, Security, Electrical, Storage, Admin, Communications, Shields, Navigation, O2, Weapons), 4 vent loops, 11 lockable doors, Security Cameras, and Admin Table.

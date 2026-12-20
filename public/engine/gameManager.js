@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import {
   PLAYER_COLORS,
   PLAYER_HATS,
@@ -30,7 +29,7 @@ function generateRoomCode(existing) {
     }
     if (!existing.has(code)) return code;
   }
-  return crypto.randomBytes(2).toString('hex').toUpperCase();
+  return globalThis.crypto.randomUUID().slice(0, 4).toUpperCase();
 }
 
 function shuffle(arr) {
@@ -1204,7 +1203,9 @@ export class GameManager {
         existing.room.removePlayer(existing.player.id);
         this.clientSessions.delete(ws);
       }
-      const code = generateRoomCode(this.rooms);
+      const code = msg.forcedRoomCode
+        ? String(msg.forcedRoomCode).trim().toUpperCase()
+        : generateRoomCode(this.rooms);
       const room = new GameRoom(code, (emptyCode) => this.rooms.delete(emptyCode));
       this.rooms.set(code, room);
       const player = room.addHumanPlayer(ws, msg.name, msg.colorId, msg.hatId);

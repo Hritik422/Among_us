@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
+import networkInfoHandler from '../api/network-info.js';
+import roomsHandler from '../api/rooms.js';
 
 const PORT = 3456;
 
@@ -78,10 +80,44 @@ async function runTests() {
     const sharedRes = await fetch(baseUrl + '/shared/constants.js');
     assert.equal(sharedRes.status, 200);
 
+    const engineRes = await fetch(baseUrl + '/engine/gameManager.js');
+    assert.equal(engineRes.status, 200);
+
+    const botRes = await fetch(baseUrl + '/engine/botAI.js');
+    assert.equal(botRes.status, 200);
+
+    const p2pRes = await fetch(baseUrl + '/js/p2pTransport.js');
+    assert.equal(p2pRes.status, 200);
+
     const netRes = await fetch(baseUrl + '/api/network-info');
     assert.equal(netRes.status, 200);
     const netJson = await netRes.json();
     assert.equal(netJson.port, PORT);
+    assert.equal(netJson.mode, 'local-ws');
+
+    // 1b. Test Vercel Serverless API handlers directly
+    const mockRes = () => {
+      const out = { statusCode: 200, body: null, headers: {} };
+      return {
+        setHeader: (k, v) => { out.headers[k] = v; },
+        status: (code) => { out.statusCode = code; return { json: (obj) => { out.body = obj; } }; },
+        out,
+      };
+    };
+    const rPost = mockRes();
+    await roomsHandler({ method: 'POST', body: { code: 'TEST', mapId: 'polus', playerCount: 2, phase: 'lobby', hostName: 'Hritik' } }, rPost);
+    assert.equal(rPost.out.statusCode, 200);
+    assert.equal(rPost.out.body.room.code, 'TEST');
+
+    const rNet = mockRes();
+    await networkInfoHandler({ method: 'GET' }, rNet);
+    assert.equal(rNet.out.statusCode, 200);
+    assert.equal(rNet.out.body.mode, 'vercel-p2p');
+    assert(rNet.out.body.rooms.some((r) => r.code === 'TEST'), 'Vercel /api/network-info should list registered room');
+
+    const rDel = mockRes();
+    await roomsHandler({ method: 'DELETE', query: { code: 'TEST' }, body: {} }, rDel);
+    assert.equal(rDel.out.statusCode, 200);
 
     // 2. Connect 3 clients & create room
     const c1 = await connectClient(wsUrl);
@@ -148,21 +184,7 @@ async function runTests() {
     const skeldStart3 = await c3.waitFor('gameStarted');
     assert.equal(skeldStart1.mapData.id, 'skeld');
 
-    await c1.waitFor('state', (s) => s.phase === 'playing');
-
-    // Find a human impostor if any, test sabotage!
-    const allClients = [
-      { c: c1, s: skeldStart1, id: joined1.playerId },
-      { c: c2, s: skeldStart2, id: joined2.playerId },
-      { c: c3, s: skeldStart3, id: joined3.playerId },
-    ];
-    const imp = allClients.find((x) => x.s.role === 'impostor');
-    if (imp) {
-      await wait(12200); // wait past initial 12s sabotage cooldown? Actually wait 1s? No, skip waiting 12s to keep test fast; test kill/lights after 1s? Wait: let's test emergency button right in Cafeteria!
-    }
-
-    // Move c1 near Cafeteria Emergency button (1300, 405) — spawn is around Cafeteria (1300, 215..420), wait for emergency cooldown (15s) or verify state
-    const st = await c1.waitFor('state', (s) => s.phase === 'playing');
+    const st = await c1.waitFor('state', (s) => s.phase === 'playing' && s.settings.mapId === 'skeld');
     assert.equal(st.settings.mapId, 'skeld');
     assert(st.players.length >= 3);
 

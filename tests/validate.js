@@ -1,5 +1,5 @@
-import { MAPS, CELL_SIZE } from '../shared/maps.js';
-import { findGridPath } from '../shared/collision.js';
+import { MAPS, CELL_SIZE } from '../public/shared/maps.js';
+import { findGridPath } from '../public/shared/collision.js';
 
 let errors = 0;
 

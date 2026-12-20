@@ -14,11 +14,17 @@ import { WorldRenderer, drawBean } from './renderer.js';
 import { InputController } from './input.js';
 import { TaskOverlayManager } from './tasks.js';
 import { soundFX } from './audio.js';
+import { P2PHostSession, P2PClientSession } from './p2pTransport.js';
 
 const COLOR_MAP = Object.fromEntries(PLAYER_COLORS.map((c) => [c.id, c]));
 
 const app = {
+  transportMode: 'detecting', // 'local-ws' | 'vercel-p2p'
   ws: null,
+  p2pSession: null,
+  isP2PHost: false,
+  roomHeartbeatTimer: null,
+  lastRoomSyncSig: '',
   connected: false,
   roomCode: null,
   hostId: null,
@@ -70,12 +76,17 @@ const taskMgr = new TaskOverlayManager(
 );
 
 function sendWS(obj) {
+  if (app.transportMode === 'vercel-p2p') {
+    app.p2pSession?.send(obj);
+    return;
+  }
   if (app.ws && app.ws.readyState === WebSocket.OPEN) {
     app.ws.send(JSON.stringify(obj));
   }
 }
 
 function connectWS() {
+  if (app.transportMode !== 'local-ws') return;
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${window.location.host}`);
   app.ws = ws;
@@ -96,7 +107,9 @@ function connectWS() {
 
   ws.onclose = () => {
     app.connected = false;
-    setTimeout(connectWS, 1500);
+    if (app.transportMode === 'local-ws') {
+      setTimeout(connectWS, 1500);
+    }
   };
 }
 
@@ -120,6 +133,12 @@ function handleServerMessage(msg) {
       document.getElementById('lobby-chat-log').innerHTML = '';
       break;
     case 'leftRoom':
+      stopP2PRoomSync();
+      if (app.p2pSession) {
+        app.p2pSession.close();
+        app.p2pSession = null;
+      }
+      app.isP2PHost = false;
       app.roomCode = null;
       app.phase = 'home';
       document.getElementById('home-screen').classList.remove('hidden');
@@ -259,6 +278,53 @@ function applyServerState(msg) {
     document.getElementById('game-hud').classList.remove('hidden');
     updateGameHUD();
   }
+
+  if (app.isP2PHost && app.roomCode) {
+    const hostPlayer = app.players.find((p) => p.id === app.hostId);
+    const sig = `${app.roomCode}|${app.settings.mapId}|${app.players.length}|${app.phase}|${hostPlayer?.name || ''}`;
+    if (sig !== app.lastRoomSyncSig) {
+      app.lastRoomSyncSig = sig;
+      syncRoomToServer();
+    }
+  }
+}
+
+async function syncRoomToServer() {
+  if (!app.isP2PHost || !app.roomCode) return;
+  const hostPlayer = app.players.find((p) => p.id === app.hostId);
+  try {
+    await fetch('/api/rooms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: app.roomCode,
+        mapId: app.settings.mapId || 'skeld',
+        playerCount: app.players.length || 1,
+        phase: app.phase === 'home' ? 'lobby' : app.phase,
+        hostName: hostPlayer?.name || document.getElementById('home-name').value || 'Host',
+      }),
+    });
+  } catch {
+    // ignore transient network errors
+  }
+}
+
+function startP2PRoomSync() {
+  stopP2PRoomSync();
+  syncRoomToServer();
+  app.roomHeartbeatTimer = setInterval(syncRoomToServer, 15000);
+}
+
+function stopP2PRoomSync() {
+  if (app.roomHeartbeatTimer) {
+    clearInterval(app.roomHeartbeatTimer);
+    app.roomHeartbeatTimer = null;
+  }
+  if (app.isP2PHost && app.roomCode) {
+    const code = app.roomCode;
+    fetch(`/api/rooms?code=${encodeURIComponent(code)}`, { method: 'DELETE' }).catch(() => {});
+  }
+  app.lastRoomSyncSig = '';
 }
 
 function showHomeError(text) {
@@ -268,20 +334,76 @@ function showHomeError(text) {
   setTimeout(() => el.classList.add('hidden'), 3500);
 }
 
+async function joinRoomByCode(code) {
+  soundFX.unlock();
+  const btn = document.getElementById('btn-join-room');
+  const name = document.getElementById('home-name').value;
+  if (app.transportMode === 'detecting') await refreshNetworkInfo();
+
+  if (app.transportMode === 'vercel-p2p') {
+    if (app.p2pSession) app.p2pSession.close();
+    btn.disabled = true;
+    btn.textContent = 'Joining...';
+    try {
+      const client = new P2PClientSession(
+        (msg) => handleServerMessage(msg),
+        () => {
+          showHomeError('Disconnected from host.');
+          handleServerMessage({ type: 'leftRoom' });
+        }
+      );
+      app.p2pSession = client;
+      app.isP2PHost = false;
+      await client.join(code, { type: 'joinRoom', name });
+    } catch (err) {
+      showHomeError(err?.message || 'Failed to join room.');
+      app.p2pSession?.close();
+      app.p2pSession = null;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Join';
+    }
+    return;
+  }
+
+  sendWS({ type: 'joinRoom', roomCode: code, name });
+}
+
 async function refreshNetworkInfo() {
+  const urlsEl = document.getElementById('lan-urls');
+  const lanTitleEl = document.querySelector('.lan-title');
+  const listEl = document.getElementById('rooms-list');
+
   try {
-    const res = await fetch('/api/network-info');
+    const res = await fetch('/api/network-info', { cache: 'no-store' });
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) {
+      throw new Error('Backend API unavailable');
+    }
     const data = await res.json();
-    const urlsEl = document.getElementById('lan-urls');
-    if (data.lanUrls && data.lanUrls.length > 0) {
-      app.lanUrl = data.lanUrls[0];
-      urlsEl.innerHTML = data.lanUrls.map((u) => `<div>${esc(u)}</div>`).join('');
-    } else {
-      app.lanUrl = window.location.origin;
-      urlsEl.textContent = window.location.origin;
+    const nextMode = data.mode === 'local-ws' ? 'local-ws' : 'vercel-p2p';
+    if (app.transportMode !== nextMode) {
+      app.transportMode = nextMode;
+      if (nextMode === 'local-ws') connectWS();
     }
 
-    const listEl = document.getElementById('rooms-list');
+    if (nextMode === 'local-ws') {
+      if (lanTitleEl) lanTitleEl.textContent = 'Invite Friends on Your Wi-Fi';
+      if (data.lanUrls && data.lanUrls.length > 0) {
+        app.lanUrl = data.lanUrls[0];
+        urlsEl.innerHTML = data.lanUrls.map((u) => `<div>${esc(u)}</div>`).join('');
+      } else {
+        app.lanUrl = window.location.origin;
+        urlsEl.textContent = window.location.origin;
+      }
+    } else {
+      app.lanUrl = window.location.origin;
+      if (lanTitleEl) lanTitleEl.textContent = 'Online & LAN P2P Mode (Vercel)';
+      urlsEl.innerHTML = data.persistentStore
+        ? 'Rooms sync globally! Share a Room Code or Invite Link with friends anywhere.'
+        : 'Share your Room Code or Invite Link! <div class="muted">(Optional: attach Upstash Redis in Vercel Storage for persistent global room listing)</div>';
+    }
+
     if (!data.rooms || data.rooms.length === 0) {
       listEl.innerHTML = '<div class="muted">No active rooms yet. Create one!</div>';
     } else {
@@ -298,16 +420,16 @@ async function refreshNetworkInfo() {
         `;
         const btn = row.querySelector('button');
         btn.disabled = r.phase !== 'lobby';
-        btn.onclick = () => {
-          soundFX.unlock();
-          const name = document.getElementById('home-name').value;
-          sendWS({ type: 'joinRoom', roomCode: r.code, name });
-        };
+        btn.onclick = () => joinRoomByCode(r.code);
         listEl.appendChild(row);
       }
     }
   } catch {
-    // ignore
+    app.transportMode = 'vercel-p2p';
+    app.lanUrl = window.location.origin;
+    if (lanTitleEl) lanTitleEl.textContent = 'Online & LAN P2P Mode';
+    urlsEl.textContent = 'Create a room and share the 4-letter Room Code or Invite Link!';
+    listEl.innerHTML = '<div class="muted">Enter a 4-letter Room Code or open an Invite Link to join.</div>';
   }
 }
 
@@ -978,17 +1100,40 @@ function esc(s) {
 
 // ---------------- UI EVENT LISTENERS ----------------
 
-document.getElementById('btn-create-room').onclick = () => {
+document.getElementById('btn-create-room').onclick = async () => {
   soundFX.unlock();
+  const btn = document.getElementById('btn-create-room');
   const name = document.getElementById('home-name').value;
+  if (app.transportMode === 'detecting') await refreshNetworkInfo();
+
+  if (app.transportMode === 'vercel-p2p') {
+    if (app.p2pSession) app.p2pSession.close();
+    btn.disabled = true;
+    btn.textContent = 'Creating Room...';
+    try {
+      const host = new P2PHostSession((msg) => handleServerMessage(msg));
+      app.p2pSession = host;
+      app.isP2PHost = true;
+      await host.start({ type: 'createRoom', name });
+      startP2PRoomSync();
+    } catch (err) {
+      app.isP2PHost = false;
+      showHomeError(err?.message || 'Failed to create room.');
+      app.p2pSession?.close();
+      app.p2pSession = null;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Create Room';
+    }
+    return;
+  }
+
   sendWS({ type: 'createRoom', name });
 };
 
 document.getElementById('btn-join-room').onclick = () => {
-  soundFX.unlock();
   const code = document.getElementById('join-code-input').value;
-  const name = document.getElementById('home-name').value;
-  sendWS({ type: 'joinRoom', roomCode: code, name });
+  joinRoomByCode(code);
 };
 
 document.getElementById('btn-refresh-rooms').onclick = refreshNetworkInfo;
@@ -1006,13 +1151,13 @@ document.getElementById('btn-close-task').onclick = () => taskMgr.close();
 document.getElementById('btn-minimap').onclick = () => toggleMapModal();
 
 document.getElementById('btn-copy-lan').onclick = async () => {
-  const txt = `${app.lanUrl} (Room: ${app.roomCode})`;
+  const inviteUrl = `${app.lanUrl}/?room=${encodeURIComponent(app.roomCode || '')}`;
   try {
-    await navigator.clipboard.writeText(app.lanUrl);
+    await navigator.clipboard.writeText(inviteUrl);
     document.getElementById('btn-copy-lan').textContent = 'Copied!';
-    setTimeout(() => (document.getElementById('btn-copy-lan').textContent = 'Copy LAN Link'), 1500);
+    setTimeout(() => (document.getElementById('btn-copy-lan').textContent = 'Copy Invite Link'), 1500);
   } catch {
-    prompt('Share this LAN URL with friends on your Wi-Fi:', txt);
+    prompt('Share this Invite Link with friends:', inviteUrl);
   }
 };
 
@@ -1164,8 +1309,19 @@ function gameLoop(now) {
   requestAnimationFrame(gameLoop);
 }
 
+const urlParams = new URLSearchParams(window.location.search);
+const prefillRoom = urlParams.get('room');
+if (prefillRoom) {
+  document.getElementById('join-code-input').value = prefillRoom.toUpperCase().slice(0, 4);
+}
+
+window.addEventListener('beforeunload', () => {
+  if (app.isP2PHost && app.roomCode && navigator.sendBeacon) {
+    navigator.sendBeacon(`/api/rooms?action=delete&code=${encodeURIComponent(app.roomCode)}`);
+  }
+});
+
 window.addEventListener('resize', () => renderer.resize());
 renderer.resize();
-connectWS();
 refreshNetworkInfo();
 requestAnimationFrame(gameLoop);

@@ -4,11 +4,10 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { attachWebSocketServer } from './server/wsServer.js';
-import { GameManager } from './server/gameManager.js';
+import { GameManager } from './public/engine/gameManager.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const SHARED_DIR = path.join(__dirname, 'shared');
 const PORT = Number(process.env.PORT) || 3000;
 
 const MIME_TYPES = {
@@ -42,6 +41,7 @@ const server = http.createServer((req, res) => {
   if (urlPath === '/api/network-info') {
     const ips = getLanIPs();
     const payload = {
+      mode: 'local-ws',
       port: PORT,
       lanUrls: ips.map((ip) => `http://${ip.address}:${PORT}`),
       rooms: gameManager.listPublicRooms(),
@@ -51,13 +51,8 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  let baseDir = PUBLIC_DIR;
-  let relPath = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-
-  if (relPath.startsWith('shared/')) {
-    baseDir = SHARED_DIR;
-    relPath = relPath.slice('shared/'.length);
-  }
+  const baseDir = PUBLIC_DIR;
+  const relPath = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
 
   const resolved = path.resolve(baseDir, relPath);
   if (!resolved.startsWith(baseDir)) {
